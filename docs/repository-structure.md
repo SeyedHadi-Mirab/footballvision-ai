@@ -3,12 +3,18 @@
 ```text
 footballvision-ai/
 ├── README.md
+├── .github/
+│   ├── agents/
+│   └── copilot-instructions.md
+├── contracts/
+│   └── versioned cross-process schemas
 ├── docs/
 │   ├── requirements.md
 │   ├── architecture.md
 │   ├── repository-structure.md
 │   ├── roadmap.md
 │   ├── agent-workflow.md
+│   ├── agent-ownership.md
 │   └── decisions/
 ├── backend/
 │   ├── src/
