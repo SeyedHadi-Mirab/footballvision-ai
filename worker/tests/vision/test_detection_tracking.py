@@ -469,3 +469,39 @@ def _detection(
             object_class
         ],
     )
+
+
+def test_tiled_video_updates_tracker_once_per_merged_frame(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    from footballvision_cv import Region
+
+    class Frame:
+        shape = (360, 640, 3)
+
+        def __getitem__(self, slices):
+            return slices[1].start
+
+    class BatchModel:
+        names = {0: "person"}
+
+        def predict(self, source, **kwargs):
+            assert source == [0, 240]
+            return [
+                SimpleNamespace(
+                    boxes=SimpleNamespace(xyxy=[[300 - x, 10, 340 - x, 90]], conf=[0.9], cls=[0])
+                )
+                for x in source
+            ]
+
+    monkeypatch.setitem(sys.modules, "cv2", MockCv2([Frame(), Frame()]))
+    config = DetectorConfig(
+        device="cpu", mode="tiled", region=Region(0, 0, 640, 360), tile_width=400, tile_height=360
+    )
+    tracker = Mock(wraps=IoUTracker())
+    artifact = analyze_video(
+        tmp_path / "input.mp4", tmp_path / "output.mp4", YoloDetector(config, BatchModel()), tracker
+    )
+    assert tracker.update.call_count == 2
+    assert [len(call.args[0].detections) for call in tracker.update.call_args_list] == [1, 1]
+    assert artifact.as_dict()["provenance"]["inference"]["tile_width"] == 400

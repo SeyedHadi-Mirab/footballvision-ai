@@ -84,3 +84,32 @@ incremental, bounded-memory output. Runtime inference requires Ultralytics
 and PyTorch. Video input and annotated output additionally require OpenCV.
 They are loaded lazily so mock-based CPU tests do not download weights or
 require GPU/CV libraries.
+
+## Optional spatial inference
+
+Omitting `--mode` keeps full-frame behavior. To crop, append
+`--mode crop --region LEFT TOP RIGHT BOTTOM` to the video command. Coordinates
+are integer source pixels with exclusive right and bottom edges. A nonempty
+region must fit every frame. Full mode rejects a region. Review the entire
+camera movement and allow margins for players and airborne balls. Objects
+outside the region cannot be detected.
+
+For example, on a 1918 by 946 video with a suitable region, append:
+
+```sh
+--mode tiled --region 0 272 1918 946 --tile-width 768 --tile-height 384 \
+  --overlap 0.25 --image-size 960 --nms-iou 0.5
+```
+
+The example uses the default tile dimensions, overlap and cross-tile IoU
+threshold. The overlap fraction applies to both axes and must be in [0,1).
+Tiles shrink for a smaller region. Their starts are evenly distributed to
+cover the edges, so actual overlap depends on the region and pixel rounding.
+The grid allows one percentage point of slack to avoid nearly repeated edge
+tiles. Each batch contains up to six views.
+
+Ultralytics returns boxes in each view's native pixel coordinates. We clip
+them to the view, add its source origin, then suppress lower-confidence
+same-class boxes from other tiles above the IoU threshold. The tracker sees
+one merged result per frame. The annotated MP4 remains full size. Regional
+results include the settings under `provenance.inference` in JSON and JSONL.

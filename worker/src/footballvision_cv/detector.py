@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from importlib import import_module
+from itertools import islice
 from typing import Any, Protocol
 
 from footballvision_cv.models import BoundingBox, Detection, FrameDetections, ObjectClass
+from footballvision_cv.regions import Region, merge_tiles, validate_grid
 
 
 class YoloModel(Protocol):
@@ -27,7 +30,21 @@ class DetectorConfig:
     model_name: str = "ultralytics-yolo"
     model_version: str = "unspecified"
 
+    mode: str = "full"
+    region: Region | None = None
+    tile_width: int = 768
+    tile_height: int = 384
+    overlap: float = 0.25
+    nms_iou: float = 0.5
+
     def __post_init__(self) -> None:
+        if self.mode not in {"full", "crop", "tiled"}:
+            raise ValueError("mode must be full, crop or tiled")
+        if (self.region is None) != (self.mode == "full"):
+            raise ValueError("crop and tiled require a region, full does not accept one")
+        if self.mode == "tiled":
+            validate_grid(self.tile_width, self.tile_height, self.overlap)
+            _validate_threshold(self.nms_iou, "nms_iou")
         if not self.weights.strip():
             raise ValueError("weights must not be empty")
         _validate_threshold(self.confidence_threshold, "confidence_threshold")
@@ -62,7 +79,7 @@ class YoloDetector:
         self.device = _resolve_device(self.config.device)
         if model is None:
             try:
-                from ultralytics import YOLO  # type: ignore[import-not-found]
+                YOLO = import_module("ultralytics").YOLO
             except ImportError as error:
                 raise RuntimeError(
                     "YOLO inference requires the optional 'ultralytics' package"
@@ -72,25 +89,11 @@ class YoloDetector:
 
     def detect(self, frame: object, frame_index: int, timestamp_ms: float) -> FrameDetections:
         start = time.perf_counter()
-        prediction_threshold = min(
-            (self.config.confidence_threshold, *self.config.class_confidence_thresholds.values())
-        )
-        results = self._model.predict(
-            source=frame,
-            conf=prediction_threshold,
-            device=self.device,
-            imgsz=self.config.image_size,
-            verbose=False,
-        )
-        detections = tuple(
-            detection
-            for result in results
-            for detection in self._parse_result(result)
-            if detection.confidence
-            >= self.config.class_confidence_thresholds.get(
-                detection.object_class.value, self.config.confidence_threshold
-            )
-        )
+        region = self.config.region
+        if region is None:
+            detections = tuple(d for group in self._predict(frame) for d in group)
+        else:
+            detections = self._regional(frame, region)
         elapsed_ms = (time.perf_counter() - start) * 1000
         return FrameDetections(
             frame_index=frame_index,
@@ -99,8 +102,67 @@ class YoloDetector:
             inference_time_ms=elapsed_ms,
         )
 
+    def _predict(self, source: object) -> list[tuple[Detection, ...]]:
+        prediction_threshold = min(
+            (self.config.confidence_threshold, *self.config.class_confidence_thresholds.values())
+        )
+        results = self._model.predict(
+            source=source,
+            conf=prediction_threshold,
+            device=self.device,
+            imgsz=self.config.image_size,
+            verbose=False,
+        )
+        return [
+            tuple(
+                detection
+                for detection in self._parse_result(result)
+                if detection.confidence
+                >= self.config.class_confidence_thresholds.get(
+                    detection.object_class.value, self.config.confidence_threshold
+                )
+            )
+            for result in results
+        ]
+
+    def _regional(self, frame: Any, region: Region) -> tuple[Detection, ...]:
+        cfg = self.config
+        if region.right > frame.shape[1] or region.bottom > frame.shape[0]:
+            raise ValueError(f"region {region} exceeds frame dimensions {frame.shape[:2]}")
+        tiles = (
+            region.tiles(cfg.tile_width, cfg.tile_height, cfg.overlap)
+            if cfg.mode == "tiled"
+            else iter([region])
+        )
+        candidates = []
+        # Bound GPU batch size even for large grids.
+        while batch := list(islice(tiles, 6)):
+            views = [frame[t.top : t.bottom, t.left : t.right] for t in batch]
+            groups = self._predict(views if len(batch) > 1 else views[0])
+            for tile, group in zip(batch, groups, strict=True):
+                for detection in group:
+                    mapped = tile.project(detection)
+                    if mapped is not None:
+                        candidates.append((tile, mapped))
+        if cfg.mode == "crop":
+            return tuple(d for _, d in candidates)
+        return merge_tiles(candidates, cfg.nms_iou)
+
     def provenance(self) -> dict[str, Any]:
+        extra: dict[str, Any] = {}
+        if self.config.region:
+            cfg = self.config
+            info: dict[str, Any] = dict(mode=cfg.mode, region=asdict(self.config.region))
+            if cfg.mode == "tiled":
+                info.update(
+                    tile_width=cfg.tile_width,
+                    tile_height=cfg.tile_height,
+                    overlap=cfg.overlap,
+                    nms_iou=cfg.nms_iou,
+                )
+            extra["inference"] = info
         return {
+            **extra,
             "model_name": self.config.model_name,
             "model_version": self.config.model_version,
             "weights": self.config.weights,
@@ -172,7 +234,7 @@ def _resolve_device(requested: str) -> str:
     if requested == "cpu":
         return requested
     try:
-        import torch  # type: ignore[import-not-found]
+        torch = import_module("torch")
     except ImportError:
         if requested == "auto":
             return "cpu"

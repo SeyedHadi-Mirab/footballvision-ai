@@ -9,6 +9,7 @@ from pathlib import Path
 
 from footballvision_cv.detector import DetectorConfig, YoloDetector
 from footballvision_cv.models import ObjectClass
+from footballvision_cv.regions import Region
 from footballvision_cv.tracker import IoUTracker, TrackerConfig
 from footballvision_cv.video import analyze_video
 
@@ -53,6 +54,18 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-track-iou", type=float, default=0.05)
     parser.add_argument("--max-center-distance", type=float, default=180.0)
     parser.add_argument("--model-version", default="unspecified")
+    parser.add_argument("--mode", choices=("full", "crop", "tiled"), default="full")
+    parser.add_argument(
+        "--region",
+        nargs=4,
+        type=int,
+        metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
+        help="Source pixels, right and bottom exclusive",
+    )
+    parser.add_argument("--tile-width", type=int, default=768)
+    parser.add_argument("--tile-height", type=int, default=384)
+    parser.add_argument("--overlap", type=float, default=0.25)
+    parser.add_argument("--nms-iou", type=float, default=0.5)
     return parser
 
 
@@ -63,6 +76,12 @@ def main(argv: list[str] | None = None) -> int:
         class_thresholds = dict(args.class_confidence)
         detector = YoloDetector(
             DetectorConfig(
+                mode=args.mode,
+                region=Region(*args.region) if args.region else None,
+                tile_width=args.tile_width,
+                tile_height=args.tile_height,
+                overlap=args.overlap,
+                nms_iou=args.nms_iou,
                 weights=args.weights,
                 confidence_threshold=args.confidence_threshold,
                 class_confidence_thresholds=class_thresholds,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from importlib import import_module
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 
@@ -36,7 +37,7 @@ def analyze_video(
         raise ValueError("retain_frames=False requires results_jsonl_path")
 
     try:
-        import cv2  # type: ignore[import-not-found]
+        cv2 = import_module("cv2")
     except ImportError as error:
         raise RuntimeError(
             "video input/output requires the optional 'opencv-python-headless' package"
@@ -152,6 +153,7 @@ def analyze_video(
             },
             image_size=int(provenance["image_size"]),
             class_map={str(key): str(value) for key, value in provenance["class_map"].items()},
+            inference=provenance.get("inference"),
             tracker_config=tracker.provenance(),
             fps=fps,
             frame_width=width,
