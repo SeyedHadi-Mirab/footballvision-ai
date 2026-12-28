@@ -77,6 +77,15 @@ appearance-based re-identification or global camera-motion compensation.
 Abrupt pans, long occlusions and crowded crossings can still cause identity
 switches.
 
+The optional `ConfidenceTracker` applies a two-pass association using the
+existing IoU and center-motion gates. Detections above the high threshold can
+start tracks. Detections between the low and high thresholds can continue an
+unmatched track, but cannot create a new identity. Select it with
+`--tracker confidence --tracker-high-confidence 0.5
+--tracker-low-confidence 0.1 --max-center-distance 90`. It has no appearance
+model or Kalman filter and should be evaluated against labeled footage before
+replacing the IoU default.
+
 `analyze_video` writes an annotated MP4 and returns a versioned
 `DetectionArtifact`. Use `results_json_path` for a single JSON artifact that
 retains all frames, or `results_jsonl_path` with `retain_frames=False` for

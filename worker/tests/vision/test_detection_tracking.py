@@ -15,7 +15,7 @@ from footballvision_cv.models import (
     FrameDetections,
     ObjectClass,
 )
-from footballvision_cv.tracker import IoUTracker, TrackerConfig
+from footballvision_cv.tracker import ConfidenceTracker, IoUTracker, TrackerConfig
 from footballvision_cv.video import analyze_video
 
 
@@ -211,6 +211,44 @@ def test_tracker_expires_track_after_max_age_is_exceeded() -> None:
     )
 
     assert reappeared.detections[0].track_id != first.detections[0].track_id
+
+
+def test_confidence_tracker_uses_low_scores_to_continue_only() -> None:
+    tracker = ConfidenceTracker(high_confidence=0.5, low_confidence=0.25)
+    first = tracker.update(
+        FrameDetections(0, 0, (_detection(ObjectClass.PLAYER, (10, 10, 30, 50)),))
+    )
+    low = Detection(ObjectClass.PLAYER, 0.3, BoundingBox(11, 10, 31, 50), 0)
+    unmatched_low = Detection(ObjectClass.PLAYER, 0.3, BoundingBox(300, 10, 320, 50), 0)
+
+    second = tracker.update(FrameDetections(1, 40, (low, unmatched_low)))
+    third = tracker.update(
+        FrameDetections(2, 80, (_detection(ObjectClass.PLAYER, (12, 10, 32, 50)),))
+    )
+
+    assert len(second.detections) == 1
+    assert second.detections[0].track_id == first.detections[0].track_id
+    assert third.detections[0].track_id == first.detections[0].track_id
+    assert tracker.provenance()["algorithm"] == "two-pass-confidence-iou"
+
+
+def test_confidence_tracker_does_not_start_tracks_from_low_scores() -> None:
+    tracker = ConfidenceTracker(high_confidence=0.5, low_confidence=0.25)
+    low = Detection(ObjectClass.PLAYER, 0.3, BoundingBox(10, 10, 30, 50), 0)
+
+    tracked = tracker.update(FrameDetections(0, 0, (low,)))
+
+    assert tracked.detections == ()
+    high = tracker.update(
+        FrameDetections(1, 40, (_detection(ObjectClass.PLAYER, (10, 10, 30, 50)),))
+    )
+    assert high.detections[0].track_id == 1
+
+
+@pytest.mark.parametrize("low,high", [(-0.1, 0.5), (0.5, 0.5), (0.8, 0.7), (0.1, 1.1)])
+def test_confidence_tracker_validates_thresholds(low: float, high: float) -> None:
+    with pytest.raises(ValueError):
+        ConfidenceTracker(high_confidence=high, low_confidence=low)
 
 
 def test_detection_artifact_serializes_version_provenance_and_frame_results(
@@ -425,6 +463,64 @@ def test_cli_configures_detector_and_streams_results(
     }
     assert result == 0
     assert json.loads(capsys.readouterr().out)["frame_count"] == 12
+
+
+def test_cli_selects_confidence_tracker(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    captured: dict[str, object] = {}
+
+    class FakeDetector:
+        def __init__(self, _config: DetectorConfig) -> None:
+            pass
+
+    def fake_analyze_video(*args: object, **kwargs: object) -> DetectionArtifact:
+        tracker = args[3]
+        assert isinstance(tracker, (ConfidenceTracker, IoUTracker))
+        captured["tracker"] = tracker
+        return DetectionArtifact(
+            model_name="mock",
+            model_version="v1",
+            weights="mock.pt",
+            device="cpu",
+            confidence_threshold=0.25,
+            class_confidence_thresholds={},
+            image_size=640,
+            class_map={},
+            tracker_config=tracker.provenance(),
+            fps=25,
+            frame_width=640,
+            frame_height=360,
+            processed_frame_count=1,
+            processed_detection_count=0,
+            processed_inference_time_ms=1,
+        )
+
+    monkeypatch.setattr(cli, "YoloDetector", FakeDetector)
+    monkeypatch.setattr(cli, "analyze_video", fake_analyze_video)
+    assert (
+        cli.main(
+            [
+                "match.mp4",
+                "--annotated-output",
+                "annotated.mp4",
+                "--results-jsonl",
+                "results.jsonl",
+                "--tracker",
+                "confidence",
+                "--tracker-high-confidence",
+                "0.6",
+                "--tracker-low-confidence",
+                "0.2",
+            ]
+        )
+        == 0
+    )
+    tracker = captured["tracker"]
+    assert isinstance(tracker, ConfidenceTracker)
+    assert tracker.high_confidence == 0.6
+    assert tracker.low_confidence == 0.2
+    assert json.loads(capsys.readouterr().out)["frame_count"] == 1
 
 
 def test_detector_rejects_invalid_confidence_threshold() -> None:

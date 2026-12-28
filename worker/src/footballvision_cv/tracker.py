@@ -152,6 +152,114 @@ class IoUTracker:
         track.frame_index = frame_index
 
 
+class ConfidenceTracker(IoUTracker):
+    """Two-pass confidence association inspired by ByteTrack.
+
+    High confidence detections may start tracks. Lower confidence detections
+    can continue unmatched tracks but cannot create identities. Association
+    uses the existing IoU and center-motion gates without appearance features.
+    """
+
+    def __init__(
+        self,
+        config: TrackerConfig | None = None,
+        high_confidence: float = 0.5,
+        low_confidence: float = 0.1,
+    ) -> None:
+        super().__init__(config)
+        if not math.isfinite(low_confidence) or not 0 <= low_confidence <= 1:
+            raise ValueError("low_confidence must be finite and between 0 and 1")
+        if not math.isfinite(high_confidence) or not low_confidence < high_confidence <= 1:
+            raise ValueError("high_confidence must be greater than low_confidence and at most 1")
+        self.low_confidence = low_confidence
+        self.high_confidence = high_confidence
+
+    def provenance(self) -> dict[str, object]:
+        return {
+            **super().provenance(),
+            "algorithm": "two-pass-confidence-iou",
+            "high_confidence": self.high_confidence,
+            "low_confidence": self.low_confidence,
+        }
+
+    def update(self, frame: FrameDetections) -> FrameDetections:
+        if self._last_frame_index is not None and frame.frame_index <= self._last_frame_index:
+            raise ValueError("tracker frames must have strictly increasing frame indices")
+
+        eligible = {
+            index: detection
+            for index, detection in enumerate(frame.detections)
+            if detection.confidence >= self.low_confidence
+        }
+        high = {i: d for i, d in eligible.items() if d.confidence >= self.high_confidence}
+        low = {i: d for i, d in eligible.items() if d.confidence < self.high_confidence}
+        matched_tracks: set[int] = set()
+        matched_indices: set[int] = set()
+        assigned: dict[int, Detection] = {}
+
+        self._associate(high, frame.frame_index, matched_tracks, matched_indices, assigned)
+        self._associate(low, frame.frame_index, matched_tracks, matched_indices, assigned)
+
+        for index, detection in high.items():
+            if index in matched_indices:
+                continue
+            track_id = self._next_track_id
+            self._next_track_id += 1
+            tracked = self._with_track_id(detection, track_id)
+            self._tracks[track_id] = _Track(tracked, frame.frame_index)
+            assigned[index] = tracked
+
+        expired = [
+            track_id
+            for track_id, track in self._tracks.items()
+            if frame.frame_index - track.frame_index > self.config.max_age + 1
+        ]
+        for track_id in expired:
+            del self._tracks[track_id]
+
+        self._last_frame_index = frame.frame_index
+        return FrameDetections(
+            frame.frame_index,
+            frame.timestamp_ms,
+            tuple(assigned[index] for index in sorted(assigned)),
+            frame.inference_time_ms,
+        )
+
+    def _associate(
+        self,
+        detections: dict[int, Detection],
+        frame_index: int,
+        matched_tracks: set[int],
+        matched_indices: set[int],
+        assigned: dict[int, Detection],
+    ) -> None:
+        pairs: list[tuple[float, int, int]] = []
+        for track_id, track in self._tracks.items():
+            if (
+                track_id in matched_tracks
+                or frame_index - track.frame_index > self.config.max_age + 1
+            ):
+                continue
+            for index, detection in detections.items():
+                if detection.object_class != track.detection.object_class:
+                    continue
+                iou = _intersection_over_union(track.detection.box, detection.box)
+                distance = _predicted_distance(track, detection.box, frame_index)
+                distance_gate = self.config.max_center_distance_px
+                if (iou <= 0 or iou < self.config.min_iou) and distance > distance_gate:
+                    continue
+                pairs.append((iou + 0.5 * (1 - min(distance / distance_gate, 1)), track_id, index))
+
+        for _, track_id, index in sorted(pairs, key=lambda pair: (-pair[0], pair[1], pair[2])):
+            if track_id in matched_tracks or index in matched_indices:
+                continue
+            detection = detections[index]
+            assigned[index] = self._with_track_id(detection, track_id)
+            self._update_track(self._tracks[track_id], detection, frame_index)
+            matched_tracks.add(track_id)
+            matched_indices.add(index)
+
+
 def _predicted_distance(track: _Track, box: BoundingBox, frame_index: int) -> float:
     predicted_x, predicted_y = track.predicted_center(frame_index)
     center_x, center_y = box.center
