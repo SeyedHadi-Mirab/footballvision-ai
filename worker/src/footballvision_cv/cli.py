@@ -9,7 +9,8 @@ from pathlib import Path
 
 from footballvision_cv.detector import DetectorConfig, YoloDetector
 from footballvision_cv.models import ObjectClass
-from footballvision_cv.tracker import IoUTracker, TrackerConfig
+from footballvision_cv.regions import Region
+from footballvision_cv.tracker import ConfidenceTracker, IoUTracker, TrackerConfig
 from footballvision_cv.video import analyze_video
 
 
@@ -52,7 +53,22 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-track-age", type=int, default=8)
     parser.add_argument("--min-track-iou", type=float, default=0.05)
     parser.add_argument("--max-center-distance", type=float, default=180.0)
+    parser.add_argument("--tracker", choices=("iou", "confidence"), default="iou")
+    parser.add_argument("--tracker-high-confidence", type=float, default=0.5)
+    parser.add_argument("--tracker-low-confidence", type=float, default=0.1)
     parser.add_argument("--model-version", default="unspecified")
+    parser.add_argument("--mode", choices=("full", "crop", "tiled"), default="full")
+    parser.add_argument(
+        "--region",
+        nargs=4,
+        type=int,
+        metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
+        help="Source pixels, right and bottom exclusive",
+    )
+    parser.add_argument("--tile-width", type=int, default=768)
+    parser.add_argument("--tile-height", type=int, default=384)
+    parser.add_argument("--overlap", type=float, default=0.25)
+    parser.add_argument("--nms-iou", type=float, default=0.5)
     return parser
 
 
@@ -63,6 +79,12 @@ def main(argv: list[str] | None = None) -> int:
         class_thresholds = dict(args.class_confidence)
         detector = YoloDetector(
             DetectorConfig(
+                mode=args.mode,
+                region=Region(*args.region) if args.region else None,
+                tile_width=args.tile_width,
+                tile_height=args.tile_height,
+                overlap=args.overlap,
+                nms_iou=args.nms_iou,
                 weights=args.weights,
                 confidence_threshold=args.confidence_threshold,
                 class_confidence_thresholds=class_thresholds,
@@ -71,12 +93,19 @@ def main(argv: list[str] | None = None) -> int:
                 model_version=args.model_version,
             )
         )
-        tracker = IoUTracker(
-            TrackerConfig(
-                max_age=args.max_track_age,
-                min_iou=args.min_track_iou,
-                max_center_distance_px=args.max_center_distance,
+        tracker_config = TrackerConfig(
+            max_age=args.max_track_age,
+            min_iou=args.min_track_iou,
+            max_center_distance_px=args.max_center_distance,
+        )
+        tracker = (
+            ConfidenceTracker(
+                tracker_config,
+                high_confidence=args.tracker_high_confidence,
+                low_confidence=args.tracker_low_confidence,
             )
+            if args.tracker == "confidence"
+            else IoUTracker(tracker_config)
         )
         artifact = analyze_video(
             args.input_video,

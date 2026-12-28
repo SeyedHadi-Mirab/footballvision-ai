@@ -20,6 +20,31 @@ models/
 experiments/
 checkpoints/
 *.log
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.pt
+*.pth
+*.onnx
+*.engine
+*.safetensors
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.jsonl
+
+# Credentials and private keys
+credentials/
+secrets/
+credentials*.json
+service-account*.json
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Environment and editor files
 .env

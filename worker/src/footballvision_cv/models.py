@@ -120,6 +120,7 @@ class DetectionArtifact:
     processed_frame_count: int | None = None
     processed_detection_count: int | None = None
     processed_inference_time_ms: float | None = None
+    inference: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.fps) or self.fps <= 0:
@@ -150,6 +151,7 @@ class DetectionArtifact:
         return {
             "schema_version": self.schema_version,
             "provenance": {
+                **({"inference": self.inference} if self.inference else {}),
                 "model_name": self.model_name,
                 "model_version": self.model_version,
                 "weights": self.weights,
