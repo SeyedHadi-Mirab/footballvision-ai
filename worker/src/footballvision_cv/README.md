@@ -4,23 +4,83 @@
 returns typed `FrameDetections` in absolute pixel coordinates. Configure a
 lower `class_confidence_thresholds={"ball": ...}` for small/distant footballs
 and increase `image_size` when the source resolution contains very small
-players or balls. These are tuning controls, not accuracy guarantees. The
-detector maps common `person` and `sports ball` labels automatically; provide
-`class_map` for custom player/referee/ball class IDs.
+players or balls. These are tuning controls, not accuracy guarantees.
+
+## Optional runtime dependencies
+
+The worker's shared dependency manifest intentionally remains unchanged.
+Install these optional video-inference dependencies into a Python 3.11
+environment from the repository root. The following pinned versions are a
+reproducible baseline; use the CPU **or** CUDA PyTorch command, not both:
+
+```sh
+uv venv .venv --python 3.11
+
+# CPU-only PyTorch:
+uv pip install --python .venv/bin/python "torch==2.5.1" \
+  --index-url https://download.pytorch.org/whl/cpu
+
+# Or CUDA 12.1 PyTorch:
+# uv pip install --python .venv/bin/python "torch==2.5.1" \
+#   --index-url https://download.pytorch.org/whl/cu121
+
+uv pip install --python .venv/bin/python \
+  "ultralytics==8.3.40" "opencv-python-headless==4.10.0.84"
+```
+
+For a different CUDA runtime, choose the matching PyTorch wheel index from the
+[official PyTorch install selector](https://pytorch.org/get-started/locally/)
+and use a compatible, pinned PyTorch version. Do not install GUI OpenCV into
+the headless worker environment. These optional packages are not installed by
+the normal CPU unit-test suite.
+
+## Local video CLI
+
+From the repository root, run
+`PYTHONPATH=worker/src .venv/bin/python -m footballvision_cv --help` for all
+options. A typical run:
+
+```sh
+PYTHONPATH=worker/src .venv/bin/python -m footballvision_cv match.mp4 \
+  --weights yolo11n.pt \
+  --device auto \
+  --image-size 1280 \
+  --confidence-threshold 0.25 \
+  --class-confidence ball=0.1 \
+  --annotated-output output/annotated.mp4 \
+  --results-jsonl output/detections.jsonl
+```
+
+The CLI streams one versioned JSONL header, one record per frame, and a final
+metrics summary. It does not retain frame results in memory. An absent summary
+record means processing did not complete successfully. Video decode,
+detection, tracking, encoding, and output errors fail with a non-zero exit
+status and a contextual message.
 
 Set `device="cpu"` or `device="cuda"` to select execution explicitly.
 `device="auto"` selects CUDA when PyTorch reports that it is available and
 otherwise uses CPU. The model weights, configured version, thresholds, input
-size and selected device are included in output provenance.
+size, class mapping and selected device are included in output provenance.
 
-`IoUTracker` matches only within object classes, predicts centers from recent
-motion, and retains tracks for `max_age` missed frames. This helps with short
-occlusions and gradual camera movement, but does not perform appearance-based
-re-identification or global camera-motion compensation. Abrupt pans, long
-occlusions and crowded crossings can still cause identity switches.
+Pretrained COCO models label humans as `person`; they cannot reliably tell
+players from referees, goalkeepers or spectators. Configuring `class_map` only
+maps model class IDs and cannot create distinctions absent from its labels.
+Reliable role classification requires a football-specific model, suitable
+annotations and evaluation; this stage does not claim that capability.
+
+`IoUTracker` is the educational baseline: it greedily matches only within
+object classes, predicts centers from recent motion, and retains tracks for
+`max_age` missed frames. Its `Tracker` protocol allows another implementation
+to be injected without changing video processing; ByteTrack or BoT-SORT can be
+added behind that interface later. The baseline does not perform
+appearance-based re-identification or global camera-motion compensation.
+Abrupt pans, long occlusions and crowded crossings can still cause identity
+switches.
 
 `analyze_video` writes an annotated MP4 and returns a versioned
-`DetectionArtifact`; pass `results_json_path` to also persist the structured
-frame results. Runtime inference requires Ultralytics and PyTorch. Video input
-and annotated output additionally require OpenCV. They are loaded lazily so
-mock-based CPU tests do not download weights or require GPU/CV libraries.
+`DetectionArtifact`. Use `results_json_path` for a single JSON artifact that
+retains all frames, or `results_jsonl_path` with `retain_frames=False` for
+incremental, bounded-memory output. Runtime inference requires Ultralytics
+and PyTorch. Video input and annotated output additionally require OpenCV.
+They are loaded lazily so mock-based CPU tests do not download weights or
+require GPU/CV libraries.

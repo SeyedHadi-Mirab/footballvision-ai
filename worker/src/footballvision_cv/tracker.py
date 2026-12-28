@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Protocol
 
 from footballvision_cv.models import BoundingBox, Detection, FrameDetections
 
@@ -23,6 +24,14 @@ class TrackerConfig:
             raise ValueError("max_center_distance_px must be finite and positive")
 
 
+class Tracker(Protocol):
+    """Interface for interchangeable multi-object tracking implementations."""
+
+    def update(self, frame: FrameDetections) -> FrameDetections: ...
+
+    def provenance(self) -> dict[str, object]: ...
+
+
 @dataclass
 class _Track:
     detection: Detection
@@ -40,7 +49,7 @@ class _Track:
 
 
 class IoUTracker:
-    """Assign monotonically increasing IDs and retain them through short occlusions."""
+    """Educational greedy IoU/motion baseline; not a production re-identification tracker."""
 
     def __init__(self, config: TrackerConfig | None = None) -> None:
         self.config = config or TrackerConfig()
@@ -48,7 +57,7 @@ class IoUTracker:
         self._next_track_id = 1
         self._last_frame_index: int | None = None
 
-    def provenance(self) -> dict[str, float | int]:
+    def provenance(self) -> dict[str, object]:
         return {
             "max_age": self.config.max_age,
             "min_iou": self.config.min_iou,

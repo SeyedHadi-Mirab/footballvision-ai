@@ -8,7 +8,7 @@ from footballvision_cv.models import (
     FrameDetections,
     ObjectClass,
 )
-from footballvision_cv.tracker import IoUTracker, TrackerConfig
+from footballvision_cv.tracker import IoUTracker, Tracker, TrackerConfig
 from footballvision_cv.video import analyze_video
 
 __all__ = [
@@ -20,6 +20,7 @@ __all__ = [
     "IoUTracker",
     "ObjectClass",
     "TrackerConfig",
+    "Tracker",
     "YoloDetector",
     "analyze_video",
 ]

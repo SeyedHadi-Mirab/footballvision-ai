@@ -111,12 +111,15 @@ class DetectionArtifact:
     class_confidence_thresholds: dict[str, float]
     image_size: int
     class_map: dict[str, str]
-    tracker_config: dict[str, float | int]
+    tracker_config: dict[str, object]
     fps: float
     frame_width: int
     frame_height: int
     frames: tuple[FrameDetections, ...] = field(default_factory=tuple)
     schema_version: str = "footballvision.detections.v1"
+    processed_frame_count: int | None = None
+    processed_detection_count: int | None = None
+    processed_inference_time_ms: float | None = None
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.fps) or self.fps <= 0:
@@ -127,9 +130,20 @@ class DetectionArtifact:
             raise ValueError("image_size must be at least 32")
         if not self.schema_version:
             raise ValueError("schema_version must not be empty")
+        if self.processed_frame_count is not None and self.processed_frame_count < 0:
+            raise ValueError("processed_frame_count must be non-negative")
+        if self.processed_detection_count is not None and self.processed_detection_count < 0:
+            raise ValueError("processed_detection_count must be non-negative")
+        if self.processed_inference_time_ms is not None and (
+            not math.isfinite(self.processed_inference_time_ms)
+            or self.processed_inference_time_ms < 0
+        ):
+            raise ValueError("processed_inference_time_ms must be finite and non-negative")
 
     @property
     def total_inference_time_ms(self) -> float:
+        if self.processed_inference_time_ms is not None:
+            return self.processed_inference_time_ms
         return sum(frame.inference_time_ms for frame in self.frames)
 
     def as_dict(self) -> dict[str, Any]:
@@ -152,8 +166,16 @@ class DetectionArtifact:
                 "frame_height": self.frame_height,
             },
             "metrics": {
-                "frame_count": len(self.frames),
-                "detection_count": sum(len(frame.detections) for frame in self.frames),
+                "frame_count": (
+                    self.processed_frame_count
+                    if self.processed_frame_count is not None
+                    else len(self.frames)
+                ),
+                "detection_count": (
+                    self.processed_detection_count
+                    if self.processed_detection_count is not None
+                    else sum(len(frame.detections) for frame in self.frames)
+                ),
                 "total_inference_time_ms": self.total_inference_time_ms,
             },
             "frames": [frame.as_dict() for frame in self.frames],
