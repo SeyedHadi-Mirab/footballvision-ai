@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "test": "vitest run",
+    "dev": "vite --configLoader native",
+    "build": "tsc -b && vite build --configLoader native",
+    "test": "vitest run --configLoader native",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "format:check": "prettier --check ."

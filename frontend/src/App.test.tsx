@@ -6,13 +6,13 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import App from './App';
+import AnnotationWorkspace from './AnnotationWorkspace';
 
 afterEach(cleanup);
 
 describe('ground-truth annotation workspace', () => {
   it('loads prepared frames and navigates them in filename order', async () => {
-    render(<App />);
+    render(<AnnotationWorkspace />);
     const input = screen.getByLabelText('Select prepared frames');
     const later = new File(['frame 2'], 'frame-0100.png', {
       type: 'image/png',
@@ -33,7 +33,7 @@ describe('ground-truth annotation workspace', () => {
   });
 
   it('keeps team selection disabled for referee and ball labels', async () => {
-    render(<App />);
+    render(<AnnotationWorkspace />);
     fireEvent.change(screen.getByLabelText('Select prepared frames'), {
       target: {
         files: [new File(['frame'], 'frame-0000.png', { type: 'image/png' })],
@@ -56,7 +56,7 @@ describe('ground-truth annotation workspace', () => {
   });
 
   it('draws a player annotation in original image coordinates', async () => {
-    render(<App />);
+    render(<AnnotationWorkspace />);
     const bytes = new Uint8Array(24);
     new DataView(bytes.buffer).setUint32(16, 100);
     new DataView(bytes.buffer).setUint32(20, 80);
