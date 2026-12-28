@@ -79,6 +79,8 @@ Initial entities:
 ## API conventions
 
 - REST resources under `/api/v1`.
+- `GET /health` is an unversioned process liveness check; it does not assert
+  dependency readiness.
 - Pydantic models for request and response validation.
 - Idempotent job creation using a client or server-generated run ID.
 - Polling endpoints for MVP status; WebSockets or Server-Sent Events are an incremental enhancement.

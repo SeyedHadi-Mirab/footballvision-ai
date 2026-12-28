@@ -5,6 +5,7 @@ footballvision-ai/
 ├── README.md
 ├── .github/
 │   ├── agents/
+│   ├── workflows/
 │   └── copilot-instructions.md
 ├── contracts/
 │   └── versioned cross-process schemas
@@ -29,13 +30,14 @@ footballvision-ai/
 │   │       ├── jobs/
 │   │       └── matches/
 │   └── tests/
+│       ├── api/
 │       ├── unit/
 │       ├── integration/
 │       └── fixtures/
 ├── worker/
 │   ├── src/
-│   ├── tests/
-│   └── Dockerfile
+│   │   └── footballvision_worker/
+│   └── tests/
 ├── frontend/
 │   ├── src/
 │   ├── public/
@@ -47,11 +49,11 @@ footballvision-ai/
 │   ├── scripts/
 │   └── tests/
 ├── deploy/
-│   ├── docker/
 │   └── compose/
 ├── scripts/
 ├── Makefile
-└── pyproject.toml
+├── pyproject.toml
+└── uv.lock
 ```
 
 Only public, non-sensitive schemas and examples belong in source control.

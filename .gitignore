@@ -13,6 +13,7 @@ coverage/
 
 # Local data and artifacts
 .data/
+.env.local
 uploads/
 datasets/
 models/
