@@ -232,5 +232,5 @@ def test_prepared_dataset_config_is_portable_and_regenerates_local_root(tmp_path
     local_config = local_dataset_yaml_text(moved)
 
     assert manifest["dataset_yaml_sha256"]
-    assert 'path: "' + str(moved.resolve()) + '"' in local_config
+    assert f"path: {json.dumps(str(moved.resolve()))}" in local_config
     assert 'path: "' + str(output.resolve()) + '"' not in local_config

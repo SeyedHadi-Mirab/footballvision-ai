@@ -1,15 +1,15 @@
 """Run the minimal FootballVision worker.
 
 Usage:
-    python -m footballvision_worker          Run until SIGINT or SIGTERM, then
-                                             shut down cleanly.
+    python -m footballvision_worker          Stop on SIGINT, SIGTERM or Windows Ctrl+Break.
     python -m footballvision_worker --check  Perform an immediate startup check
                                              and exit successfully.
 """
 
 import argparse
 import signal
-import threading
+import sys
+import time
 from collections.abc import Sequence
 
 
@@ -26,20 +26,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("worker startup check passed", flush=True)
         return 0
 
-    stop_requested = threading.Event()
-    previous_handlers = {
-        signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)
-    }
+    shutdown_signals = [signal.SIGINT, signal.SIGTERM]
+    if sys.platform == "win32":
+        shutdown_signals.append(signal.SIGBREAK)
+    previous_handlers = {sig: signal.getsignal(sig) for sig in shutdown_signals}
+    stop_requested = False
 
     def request_shutdown(_signum: int, _frame: object) -> None:
-        stop_requested.set()
+        nonlocal stop_requested
+        stop_requested = True
 
     try:
         for signum in previous_handlers:
             signal.signal(signum, request_shutdown)
 
-        print("worker started; waiting for SIGINT or SIGTERM", flush=True)
-        stop_requested.wait()
+        names = " or ".join(sig.name for sig in shutdown_signals)
+        print(f"worker started; waiting for {names}", flush=True)
+        # Windows console events may leave an indefinite wait blocked.
+        while not stop_requested:
+            time.sleep(0.1)
         print("worker stopped gracefully", flush=True)
         return 0
     finally:

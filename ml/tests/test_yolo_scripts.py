@@ -78,7 +78,7 @@ def test_cpu_training_records_config_and_checkpoint_without_ultralytics(
     assert train_calls["device"] == "cpu"
     local_yaml = Path(train_calls["data"])
     assert local_yaml == output / "dataset.local.yaml"
-    assert f'path: "{dataset.resolve()}"' in local_yaml.read_text()
+    assert f"path: {json.dumps(str(dataset.resolve()))}" in local_yaml.read_text()
 
 
 def test_evaluation_always_uses_held_out_test_split(tmp_path: Path, monkeypatch) -> None:
@@ -126,7 +126,7 @@ def test_evaluation_always_uses_held_out_test_split(tmp_path: Path, monkeypatch)
     assert report["metrics"]["map50"] == 0.75
     assert report["metrics"]["per_class_ap50_95"]["ball"] == 0.5
     assert report["dataset_version"] == "v1"
-    assert f'path: "{dataset.resolve()}"' in validation_calls["local_config"]
+    assert f"path: {json.dumps(str(dataset.resolve()))}" in validation_calls["local_config"]
 
 
 def test_training_and_evaluation_reject_unexpected_files_before_model_load(
