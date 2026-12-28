@@ -5,6 +5,7 @@ description = "Football video analysis platform"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115,<1",
+    "pillow>=12,<14",
     "python-multipart>=0.0.20,<1",
     "uvicorn>=0.34,<1",
 ]
@@ -21,7 +22,7 @@ dev = [
 package = false
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "backend/tests", "worker/tests"]
+testpaths = ["tests", "backend/tests", "worker/tests", "ml/tests"]
 pythonpath = ["backend/src", "worker/src"]
 
 [tool.ruff]
