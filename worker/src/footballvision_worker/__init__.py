@@ -1,0 +1,1 @@
+"""Minimal FootballVision worker process."""
