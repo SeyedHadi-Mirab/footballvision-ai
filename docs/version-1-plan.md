@@ -48,3 +48,14 @@ Keep the images and resulting labels outside Git.
 - The optional confidence tracker is currently implemented on the Version 1
   branch. Its offline crop-1280 comparison is saved under
   `.data/experiments/confidence-tracker/` and needs identity-level review.
+- The two-cluster jersey-color stage is implemented as an optional CV module.
+  Its local unsupervised crop-1280 calibration is saved under
+  `.data/experiments/team-classification/` and has no ground-truth score.
+- A browser annotation workspace reuses the 30 prepared PNGs and exports the
+  versioned ground-truth JSON format. A Python evaluator reports per-class
+  detection metrics and player ID switches for labeled frames. The annotation
+  set still needs manual labels before those metrics can be produced.
+
+Backend and worker execution integration and the artifact-backed match
+dashboard remain open. The current annotation page is a local review tool and
+does not yet use the match API.

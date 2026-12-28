@@ -9,6 +9,7 @@ from footballvision_cv.models import (
     ObjectClass,
 )
 from footballvision_cv.regions import Region
+from footballvision_cv.team import TeamAssignment, TeamColorClassifier, TeamColorConfig
 from footballvision_cv.tracker import ConfidenceTracker, IoUTracker, Tracker, TrackerConfig
 from footballvision_cv.video import analyze_video
 
@@ -24,6 +25,9 @@ __all__ = [
     "Region",
     "TrackerConfig",
     "Tracker",
+    "TeamAssignment",
+    "TeamColorClassifier",
+    "TeamColorConfig",
     "YoloDetector",
     "analyze_video",
 ]

@@ -86,6 +86,36 @@ unmatched track, but cannot create a new identity. Select it with
 model or Kalman filter and should be evaluated against labeled footage before
 replacing the IoU default.
 
+`TeamColorClassifier` provides a separate match-level baseline. Call
+`observe(frame, tracked_detections)` during a pass, then `calibrate()` to group
+player tracks into `team_a` and `team_b` from normalized torso color. Referee
+and untracked detections are excluded. Call `correct(track_id, team_id)` to
+override an observed track. Low-confidence color assignments are omitted.
+Color grouping is sensitive to lighting, shadows and occlusion, so assignments
+need review and should not be treated as team ground truth.
+
+## Manual ground-truth workflow
+
+Run the frontend with `npm --prefix frontend run dev`, select the existing PNGs
+from `.data/experiments/annotation-30/`, draw boxes, and export the labels JSON.
+The browser works with the selected local images and does not send them to a
+server. Assign an optional consistent track ID only when identity is clear.
+
+Compare the exported file to one of the saved prediction JSONL files with:
+
+```powershell
+.venv\Scripts\python.exe ml/scripts/evaluate_ground_truth.py `
+  .data\experiments\annotation-30\footballvision-ground-truth.v1.json `
+  .data\experiments\crop-1280\tracking.jsonl `
+  --output .data\experiments\crop-1280\ground-truth-evaluation.json
+```
+
+The evaluator validates the annotation schema and box boundaries, then reports
+per-class precision, recall and F1 at IoU 0.50 by default. It counts predicted
+track ID switches only on manually labeled player observations. Results cover
+the labeled frames and are not estimates for the entire match. Use the same
+annotation set to compare full-frame, crop and tiled runs.
+
 `analyze_video` writes an annotated MP4 and returns a versioned
 `DetectionArtifact`. Use `results_json_path` for a single JSON artifact that
 retains all frames, or `results_jsonl_path` with `retain_frames=False` for
