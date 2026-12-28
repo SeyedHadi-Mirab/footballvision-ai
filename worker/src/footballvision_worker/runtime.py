@@ -14,6 +14,11 @@ from footballvision_cv.detector import DetectorConfig, YoloDetector
 from footballvision_cv.regions import Region
 from footballvision_cv.team import TeamColorClassifier
 from footballvision_cv.tracker import ConfidenceTracker, IoUTracker, Tracker, TrackerConfig
+from footballvision_cv.transcode import (
+    VideoTranscodeCancelledError,
+    browser_video_path,
+    transcode_to_browser_mp4,
+)
 from footballvision_cv.video import AnalysisCancelledError, analyze_video
 
 
@@ -36,6 +41,8 @@ def run_one_job(database_path: Path, analysis_root: Path) -> bool:
     started = time.perf_counter()
     work_dir = analysis_root / ".working" / f"{job.id}-attempt-{job.attempt}"
     final_dir = analysis_root / "matches" / match.id / "runs" / job.id / f"attempt-{job.attempt}"
+    annotated_source = work_dir / "annotated.mp4"
+    browser_video = browser_video_path(annotated_source)
     shutil.rmtree(work_dir, ignore_errors=True)
     work_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -66,7 +73,7 @@ def run_one_job(database_path: Path, analysis_root: Path) -> bool:
 
         artifact = analyze_video(
             match.storage_path,
-            work_dir / "annotated.mp4",
+            annotated_source,
             detector,
             tracker,
             results_jsonl_path=work_dir / "tracking.jsonl",
@@ -80,6 +87,17 @@ def run_one_job(database_path: Path, analysis_root: Path) -> bool:
         if cancelled():
             raise AnalysisCancelledError("analysis cancellation requested")
 
+        transcode_started = time.perf_counter()
+        transcode_to_browser_mp4(
+            annotated_source,
+            browser_video,
+            cancel_requested=cancelled,
+        )
+        transcode_seconds = time.perf_counter() - transcode_started
+        if cancelled():
+            raise AnalysisCancelledError("analysis cancellation requested")
+        annotated_source.unlink()
+
         gpu_peak_mib = _peak_gpu_memory_mib(configuration["detector"].device)
         summary = artifact.as_dict()
         summary["run"] = {
@@ -88,8 +106,15 @@ def run_one_job(database_path: Path, analysis_root: Path) -> bool:
             "attempt": job.attempt,
             "processing_seconds": time.perf_counter() - started,
             "peak_gpu_memory_mib": gpu_peak_mib,
+            "browser_video_transcode_seconds": transcode_seconds,
             "raw_detections_artifact": "detections.jsonl",
             "tracking_artifact": "tracking.jsonl",
+        }
+        summary["browser_video"] = {
+            "artifact": browser_video.name,
+            "codec": "H.264/AVC",
+            "pixel_format": "yuv420p",
+            "ffmpeg": "imageio-ffmpeg bundled executable",
         }
         summary["configuration"] = job.configuration
         (work_dir / "summary.json").write_text(
@@ -107,7 +132,7 @@ def run_one_job(database_path: Path, analysis_root: Path) -> bool:
             job.id,
             JobStatus.SUCCEEDED,
             artifacts={
-                "annotated_video": relative("annotated.mp4"),
+                "annotated_video": relative(browser_video.name),
                 "raw_detections": relative("detections.jsonl"),
                 "tracking": relative("tracking.jsonl"),
                 "team_assignments": relative("teams.json"),
@@ -117,7 +142,7 @@ def run_one_job(database_path: Path, analysis_root: Path) -> bool:
             total_frames=artifact.processed_frame_count or 0,
             attempt=job.attempt,
         )
-    except AnalysisCancelledError:
+    except (AnalysisCancelledError, VideoTranscodeCancelledError):
         shutil.rmtree(work_dir, ignore_errors=True)
         current = jobs.get(job.id)
         if (

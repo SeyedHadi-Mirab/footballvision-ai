@@ -55,6 +55,15 @@ const apiBase = import.meta.env.VITE_API_BASE_URL ?? '';
 const proposedRegion = { left: 0, top: 272, right: 1918, bottom: 946 };
 const emptyFrames: Frame[] = [];
 
+function formatDuration(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(seconds))
+    return 'Duration unavailable';
+  const total = Math.floor(seconds);
+  const minutes = Math.floor(total / 60);
+  const remainder = String(total % 60).padStart(2, '0');
+  return `${minutes}:${remainder}`;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${apiBase}${path}`, init);
   if (!response.ok) {
@@ -110,6 +119,12 @@ export default function App() {
   const [artifactJobId, setArtifactJobId] = useState('');
   const [artifactAttempt, setArtifactAttempt] = useState(0);
   const [currentFrame, setCurrentFrame] = useState(0);
+  const [originalDuration, setOriginalDuration] = useState<number | null>(null);
+  const [processedDuration, setProcessedDuration] = useState<number | null>(
+    null,
+  );
+  const [originalPlaybackError, setOriginalPlaybackError] = useState('');
+  const [processedPlaybackError, setProcessedPlaybackError] = useState('');
   const [rawCount, setRawCount] = useState<number | null>(null);
   const heatmap = useRef<HTMLCanvasElement>(null);
 
@@ -158,6 +173,7 @@ export default function App() {
   const video = activeSummary?.video;
   const selectedCameraStable =
     selectedJob?.configuration.camera_stable === true;
+
   const currentPoints = activeTrackingFrames
     .filter((frame) => frame.frame_index <= currentFrame)
     .flatMap((frame) =>
@@ -881,16 +897,39 @@ export default function App() {
                               <b>Original footage</b>
                               <span>{selectedMatch.original_filename}</span>
                             </div>
-                            <span>Source</span>
+                            <span>
+                              {originalDuration === null
+                                ? 'Loading video…'
+                                : `Duration ${formatDuration(originalDuration)}`}
+                            </span>
                           </div>
                           <video
                             controls
                             preload="metadata"
+                            aria-label="Original match video"
                             style={{
                               aspectRatio: `${video?.frame_width ?? 16} / ${video?.frame_height ?? 9}`,
                             }}
                             src={`${apiBase}/api/v1/matches/${selectedMatch.id}/video`}
+                            onLoadStart={() => {
+                              setOriginalDuration(null);
+                              setOriginalPlaybackError('');
+                            }}
+                            onLoadedMetadata={(event) =>
+                              setOriginalDuration(event.currentTarget.duration)
+                            }
+                            onCanPlay={() => setOriginalPlaybackError('')}
+                            onError={() =>
+                              setOriginalPlaybackError(
+                                'Chrome could not decode the original video. Try a browser-supported MP4 or WebM source.',
+                              )
+                            }
                           />
+                          {originalPlaybackError && (
+                            <p className="video-error" role="alert">
+                              {originalPlaybackError}
+                            </p>
+                          )}
                         </article>
                         <article className="video-panel">
                           <div className="video-heading">
@@ -899,7 +938,10 @@ export default function App() {
                               <span>
                                 {activeSummary?.video?.frame_width} ×{' '}
                                 {activeSummary?.video?.frame_height} ·{' '}
-                                {activeSummary?.video?.fps} FPS
+                                {activeSummary?.video?.fps} FPS ·{' '}
+                                {processedDuration === null
+                                  ? 'Loading video…'
+                                  : `Duration ${formatDuration(processedDuration)}`}
                               </span>
                             </div>
                             <span>Annotated MP4</span>
@@ -913,7 +955,25 @@ export default function App() {
                             <video
                               controls
                               preload="metadata"
+                              aria-label="Processed match video"
                               src={`${apiBase}${selectedJob.artifacts.annotated_video}`}
+                              onLoadStart={() => {
+                                setProcessedDuration(null);
+                                setProcessedPlaybackError('');
+                                setCurrentFrame(0);
+                                setSelectedTrack('');
+                              }}
+                              onLoadedMetadata={(event) =>
+                                setProcessedDuration(
+                                  event.currentTarget.duration,
+                                )
+                              }
+                              onCanPlay={() => setProcessedPlaybackError('')}
+                              onError={() =>
+                                setProcessedPlaybackError(
+                                  'Chrome could not decode the processed video. Convert this saved artifact with scripts/convert_video_for_browser.py; YOLO inference is not required.',
+                                )
+                              }
                               onTimeUpdate={(event) =>
                                 setCurrentFrame(
                                   Math.floor(
@@ -947,6 +1007,11 @@ export default function App() {
                               )}
                             </svg>
                           </div>
+                          {processedPlaybackError && (
+                            <p className="video-error" role="alert">
+                              {processedPlaybackError}
+                            </p>
+                          )}
                         </article>
                       </div>
                       <div className="analytics-grid">

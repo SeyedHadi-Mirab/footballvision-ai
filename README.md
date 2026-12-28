@@ -22,11 +22,24 @@ as verified match statistics.
 - [Architecture decision records](docs/decisions/)
 - [Local development and startup](docs/local-development.md)
 - [Version 1 plan and verification](docs/version-1-plan.md)
+- [Version 1 release notes](docs/version-1-release-notes.md)
 
 ## Local Version 1 startup
 
-Use the repository's existing `.venv` and the existing CUDA-enabled PyTorch,
-Ultralytics, and OpenCV installation. The setup does not install GPU packages.
+Use the repository's `.venv` and the lock-managed CUDA-enabled PyTorch,
+torchvision, Ultralytics, OpenCV and `imageio-ffmpeg` dependencies. From the
+repository root, synchronize that environment with:
+
+```powershell
+uv sync --python .venv\Scripts\python.exe
+```
+
+The default dependency groups include the CUDA 12.1 worker stack, so a normal
+sync preserves all packages needed by the local worker. This command targets
+only FootballVision AI's `.venv`.
+CPU inference is available through the CV CLI with `--device cpu`; see the
+local development guide for an example. The dashboard currently defaults to
+CUDA device 0.
 On Windows, open three PowerShell terminals and follow the local startup guide
 to run the API, worker, and dashboard. The development UI is available at
 `http://127.0.0.1:5173/`.

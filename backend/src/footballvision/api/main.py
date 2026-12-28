@@ -160,6 +160,10 @@ def create_app(
         path = (root / relative).resolve()
         if root not in path.parents or not path.is_file():
             return JSONResponse(status_code=404, content={"detail": "Artifact is unavailable"})
+        if artifact_name == "annotated_video" and path.suffix.lower() == ".mp4":
+            browser_path = path.with_name(f"{path.stem}.browser{path.suffix}").resolve()
+            if root in browser_path.parents and browser_path.is_file():
+                path = browser_path
         media_type = "video/mp4" if artifact_name == "annotated_video" else "application/jsonl"
         if artifact_name.endswith("json"):
             media_type = "application/json"

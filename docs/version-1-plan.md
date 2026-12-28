@@ -36,10 +36,11 @@ annotation set. The files and labels remain outside Git.
    identity claim is made before that work.
 4. **Backend and worker — integrated.** SQLite persists matches, job
    configuration, status, frame progress, errors and artifact paths. The
-   local worker claims durable jobs in a separate process and writes annotated
-   MP4, raw detections, tracked detections, team assignments and a summary.
-   The API serves source and result artifacts and supports cancellation and
-   retry. One local worker process is supported.
+   local worker claims durable jobs in a separate process, runs the CV stages,
+   encodes browser-ready H.264/yuv420p MP4, and writes raw detections, tracked
+   detections, team assignments and a summary. The API serves source and result
+   artifacts and supports cancellation and retry. One local worker process is
+   supported.
 5. **Dashboard — implemented and API-connected.** The match library, upload,
    inference configuration, job progress/actions, original and processed
    playback, team/player filters, camera-coordinate trajectories, stable
@@ -52,7 +53,11 @@ annotation set. The files and labels remain outside Git.
    check exercised cancellation after four decoded frames. An intentionally
    malformed MP4 passed container signature validation, then failed in the
    worker with a persisted processing error; retry created attempt 2 and
-   reported the same failure. Exact measured results appear below.
+   reported the same failure. The original processed artifact was diagnosed as
+   MPEG-4 Part 2 (`mp4v`) and converted to H.264 without repeating inference.
+   FFmpeg decoded all 2,367 converted frames. The API's full response SHA-256
+   matched the local H.264 file; byte-range requests returned `206` with a
+   correct `Content-Range`. Exact measured results appear below.
 
 ## Local end-to-end run
 
@@ -72,7 +77,30 @@ confidence 0.10, and the IoU tracker.
 | Unique person IDs | 470 |
 | Team assignments | 442 |
 | PyTorch peak allocated GPU memory | 151.83 MiB |
-| Annotated MP4 | 130,078,961 bytes |
+| Original MPEG-4 Part 2 annotated MP4 | 130,078,961 bytes |
+| H.264/yuv420p browser MP4 | 66,940,246 bytes |
+
+The original stream was 1918 × 946, 30 FPS, MPEG-4 Simple Profile in an MP4
+container. The converted sidecar reports H.264 High (`avc1`), `yuv420p`, 30 FPS
+and 78.90 seconds. Its SHA-256 is
+`25c6e70dbab5ae10530e79499a6a9769a930ba9a7e7f14eec428c341f116f7a2`.
+
+After the GPU dependencies were added to the default `uv` dependency group,
+the repository environment reported PyTorch 2.5.1+cu121, torchvision
+0.20.1+cu121, Ultralytics 8.3.40 and OpenCV 4.10.0. CUDA was available on the
+RTX 4050; a CUDA tensor operation returned 14.0. An 8-frame local smoke video
+then completed through the worker in 8.36 seconds, saved all artifacts, and
+reported 69.21 MiB peak allocated GPU memory. Its processed MP4 was H.264 with
+`yuv420p`; the API returned `206` for a byte-range request, and the complete
+served file matched the local SHA-256. Chrome reported a 1.0-second duration,
+played the video, and sought to 0.5 seconds without a media error.
+
+The live dashboard was also checked in an isolated Chrome profile against the
+saved 78.9-second match run. Both source and processed video metadata loaded;
+processed playback advanced and a seek to 10 seconds succeeded. Selecting
+Team A and Track 3 rendered a 66-point trajectory, and the occupancy canvas
+contained 3,693 nontransparent pixels. These checks cover browser rendering,
+not tracking identity accuracy.
 
 The detector/tracker counts are run outputs, not quality scores. Team-color
 assignments are unsupervised, and tracking identity accuracy remains unknown.
@@ -91,10 +119,6 @@ checkpoint implementation and should not be used as the optimized throughput.
   optimization. Do not compare identity accuracy without verified ground truth.
 - Revalidate the crop region for each new camera, and keep tiled ball results
   experimental until active-ball labels are available.
-- Confirm original and annotated video decoding in a normal supported browser.
-  API range responses and inline content headers were verified, but the local
-  headless browser could not complete its media check because its GPU process
-  crashed before page inspection.
 
 ## Branch lineage
 

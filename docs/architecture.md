@@ -18,7 +18,9 @@ React dashboard
             -> YOLO detection
             -> tracking
             -> team-color grouping
-            -> annotated video and JSONL/JSON artifacts
+            -> annotated MPEG-4 intermediate
+            -> H.264/yuv420p MP4 encoding
+            -> browser video and JSONL/JSON artifacts
 ```
 
 Version 1 uses the local adapters above. PostgreSQL, object storage, and a
@@ -100,6 +102,10 @@ Initial entities:
 - Polling endpoints for match runs and job progress.
 - Stable local endpoints serve the source video, annotated MP4, raw detections,
   tracking JSONL, team assignments and run summary.
+- The worker uses the pinned `imageio-ffmpeg` executable to encode browser
+  output after inference. Existing MPEG-4 Part 2 artifacts can be converted
+  into a `.browser.mp4` sidecar and the API prefers that sidecar without
+  changing the saved source result.
 
 ## Frontend architecture
 

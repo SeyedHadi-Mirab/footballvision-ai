@@ -84,6 +84,36 @@ def test_artifact_endpoint_uses_persisted_safe_path(tmp_path: Path) -> None:
     assert response.text.replace("\r\n", "\n") == '{"type":"summary"}\n'
 
 
+def test_annotated_video_prefers_browser_conversion_and_preserves_source(
+    tmp_path: Path,
+) -> None:
+    client = make_client(tmp_path)
+    match = upload_match(client)
+    job = client.post(f"/api/v1/matches/{match['id']}/analysis-runs", json={}).json()
+    source_path = tmp_path / "analysis" / "sample" / "annotated.mp4"
+    browser_path = source_path.with_name("annotated.browser.mp4")
+    source_path.parent.mkdir(parents=True)
+    source_bytes = b"original-mpeg4-result"
+    browser_bytes = b"converted-h264-result"
+    source_path.write_bytes(source_bytes)
+    browser_path.write_bytes(browser_bytes)
+    stored = client.app.state.jobs.get(job["id"])
+    stored.artifacts = {"annotated_video": "sample/annotated.mp4"}
+    client.app.state.jobs.update(stored)
+
+    response = client.get(
+        f"/api/v1/analysis-runs/{job['id']}/artifacts/annotated_video",
+        headers={"Range": "bytes=0-7"},
+    )
+
+    assert response.status_code == 206
+    assert response.headers["content-type"] == "video/mp4"
+    assert response.headers["accept-ranges"] == "bytes"
+    assert response.headers["content-range"] == f"bytes 0-7/{len(browser_bytes)}"
+    assert response.content == browser_bytes[:8]
+    assert source_path.read_bytes() == source_bytes
+
+
 def test_upload_rejects_supported_extension_with_malformed_media(tmp_path: Path) -> None:
     client = make_client(tmp_path)
     response = client.post(

@@ -17,6 +17,10 @@ adds its role-specific scope.
   commands that were unavailable or failed.
 - Do not add a dependency without a clear need. Check its maintenance, license
   and security advisories before adoption.
+- Keep Python dependencies in `pyproject.toml` and `uv.lock`. Use
+  `uv sync --python .venv\Scripts\python.exe` from this repository root; the
+  default groups include the CUDA worker stack. Do not use ad hoc `uv pip`
+  installs or sync a different project's environment.
 - Keep documentation, schemas and tests aligned with behavior.
 
 ## Architecture conventions
