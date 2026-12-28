@@ -16,7 +16,7 @@ from footballvision_cv.models import (
     ObjectClass,
 )
 from footballvision_cv.tracker import ConfidenceTracker, IoUTracker, TrackerConfig
-from footballvision_cv.video import analyze_video
+from footballvision_cv.video import AnalysisCancelledError, analyze_video
 
 
 class MockModel:
@@ -394,6 +394,58 @@ def test_video_analysis_streams_jsonl_without_retaining_frames(
         "summary",
     ]
     assert records[-1]["metrics"]["frame_count"] == 3
+
+
+def test_video_analysis_preserves_raw_detections_and_reports_frame_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "cv2", MockCv2([object(), object(), object()]))
+    raw_path = tmp_path / "raw.jsonl"
+    tracking_path = tmp_path / "tracking.jsonl"
+    progress: list[tuple[int, int]] = []
+
+    analyze_video(
+        "match.mp4",
+        tmp_path / "annotated.mp4",
+        MockVideoDetector(),
+        IoUTracker(),
+        results_jsonl_path=tracking_path,
+        raw_results_jsonl_path=raw_path,
+        retain_frames=False,
+        progress_callback=lambda processed, total: progress.append((processed, total)),
+    )
+
+    raw_frames = [json.loads(line) for line in raw_path.read_text(encoding="utf-8").splitlines()]
+    tracked_frames = [
+        json.loads(line)
+        for line in tracking_path.read_text(encoding="utf-8").splitlines()
+        if json.loads(line)["type"] == "frame"
+    ]
+    assert raw_frames[0]["schema_version"] == "footballvision.raw-detections.jsonl.v1"
+    assert raw_frames[1]["detections"][0]["track_id"] is None
+    assert tracked_frames[0]["detections"][0]["track_id"] == 1
+    assert progress == [(1, 3), (2, 3), (3, 3)]
+
+
+def test_video_analysis_stops_at_a_cooperative_cancellation_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "cv2", MockCv2([object(), object(), object()]))
+    progress: list[int] = []
+
+    with pytest.raises(AnalysisCancelledError):
+        analyze_video(
+            "match.mp4",
+            tmp_path / "annotated.mp4",
+            MockVideoDetector(),
+            IoUTracker(),
+            results_jsonl_path=tmp_path / "tracking.jsonl",
+            retain_frames=False,
+            progress_callback=lambda processed, _total: progress.append(processed),
+            cancel_requested=lambda: bool(progress),
+        )
+
+    assert progress == [1]
 
 
 def test_cli_configures_detector_and_streams_results(

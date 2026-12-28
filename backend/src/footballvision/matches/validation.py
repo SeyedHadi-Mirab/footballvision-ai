@@ -54,10 +54,9 @@ class VideoUploadValidator:
                 f"Content-Type '{content_type}' is not valid for {suffix}",
             )
 
-        source = upload.file
-        source.seek(0)
-        header = source.read(4096)
-        source.seek(0)
+        await upload.seek(0)
+        header = await upload.read(4096)
+        await upload.seek(0)
         if not self._has_valid_signature(header, suffix):
             raise UploadValidationError(
                 "malformed_media",
@@ -65,15 +64,14 @@ class VideoUploadValidator:
             )
 
         size_bytes = 0
-        source.seek(0)
-        while chunk := source.read(1024 * 1024):
+        while chunk := await upload.read(1024 * 1024):
             size_bytes += len(chunk)
             if size_bytes > self.max_upload_bytes:
                 raise UploadValidationError(
                     "upload_too_large",
                     f"Upload exceeds the configured limit of {self.max_upload_bytes} bytes",
                 )
-        source.seek(0)
+        await upload.seek(0)
 
         if size_bytes == 0:
             raise UploadValidationError("empty_upload", "The uploaded video is empty")

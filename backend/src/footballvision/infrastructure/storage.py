@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import BinaryIO
 from uuid import uuid4
@@ -19,6 +20,9 @@ class LocalFilesystemStorage(ObjectStorage):
         self.root = root
 
     async def save(self, match_id: str, filename: str, source: BinaryIO) -> str:
+        return await asyncio.to_thread(self._save, match_id, filename, source)
+
+    def _save(self, match_id: str, filename: str, source: BinaryIO) -> str:
         directory = self.root / match_id
         suffix = Path(filename).suffix
         destination = directory / f"original-{uuid4().hex}{suffix.lower()}"

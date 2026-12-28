@@ -29,15 +29,17 @@ class Match:
         media_format: str,
         size_bytes: int,
         storage_path: str,
+        match_id: str | None = None,
+        created_at: datetime | None = None,
     ) -> None:
-        self.id = str(uuid4())
+        self.id = match_id or str(uuid4())
         self.title = title or original_filename
         self.original_filename = original_filename
         self.content_type = content_type
         self.media_format = media_format
         self.size_bytes = size_bytes
         self.storage_path = storage_path
-        self.created_at = datetime.now(UTC)
+        self.created_at = created_at or datetime.now(UTC)
 
     def to_response(self) -> dict[str, object]:
         return {

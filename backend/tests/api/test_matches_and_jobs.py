@@ -13,6 +13,8 @@ def make_client(tmp_path: Path, max_upload_bytes: int = 1024 * 1024) -> TestClie
         config=AppConfig(
             max_upload_bytes=max_upload_bytes,
             local_storage_root=tmp_path / "uploads",
+            database_path=tmp_path / "footballvision.sqlite3",
+            analysis_root=tmp_path / "analysis",
         )
     )
     return TestClient(app)
@@ -42,6 +44,44 @@ def test_valid_upload_creates_match_and_stores_original(tmp_path: Path) -> None:
     storage_files = list((tmp_path / "uploads").rglob("original-*"))
     assert len(storage_files) == 1
     assert storage_files[0].read_bytes() == VALID_MP4
+
+
+def test_match_and_job_metadata_survive_api_restart(tmp_path: Path) -> None:
+    settings = AppConfig(
+        local_storage_root=tmp_path / "uploads",
+        database_path=tmp_path / "footballvision.sqlite3",
+        analysis_root=tmp_path / "analysis",
+    )
+    first = TestClient(create_app(config=settings))
+    match = upload_match(first)
+    job = first.post(
+        f"/api/v1/matches/{match['id']}/analysis-runs",
+        json={"configuration": {"mode": "crop", "image_size": 1280}},
+    ).json()
+
+    restarted = TestClient(create_app(config=settings))
+    assert restarted.get(f"/api/v1/matches/{match['id']}").json()["id"] == match["id"]
+    assert restarted.get(f"/api/v1/analysis-runs/{job['id']}").json()["id"] == job["id"]
+    assert restarted.get(f"/api/v1/matches/{match['id']}/analysis-runs").json()["total"] == 1
+    original = restarted.get(f"/api/v1/matches/{match['id']}/video")
+    assert original.status_code == 200
+    assert original.content == VALID_MP4
+
+
+def test_artifact_endpoint_uses_persisted_safe_path(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    match = upload_match(client)
+    job = client.post(f"/api/v1/matches/{match['id']}/analysis-runs", json={}).json()
+    artifact_path = tmp_path / "analysis" / "sample" / "tracking.jsonl"
+    artifact_path.parent.mkdir(parents=True)
+    artifact_path.write_text('{"type":"summary"}\n', encoding="utf-8")
+    stored = client.app.state.jobs.get(job["id"])
+    stored.artifacts = {"tracking": "sample/tracking.jsonl"}
+    client.app.state.jobs.update(stored)
+
+    response = client.get(f"/api/v1/analysis-runs/{job['id']}/artifacts/tracking")
+    assert response.status_code == 200
+    assert response.text.replace("\r\n", "\n") == '{"type":"summary"}\n'
 
 
 def test_upload_rejects_supported_extension_with_malformed_media(tmp_path: Path) -> None:
@@ -127,7 +167,7 @@ def test_job_failure_and_retry(tmp_path: Path) -> None:
     ).json()
 
     service = client.app.state.job_service
-    service.get(job["id"]).start()
+    service.start(job["id"])
     service.fail(job["id"], "worker_error", "The worker could not process the video")
 
     failed = client.get(f"/api/v1/analysis-runs/{job['id']}").json()

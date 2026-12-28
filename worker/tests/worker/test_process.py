@@ -8,14 +8,16 @@ from pathlib import Path
 import pytest
 
 WORKER_SRC = Path(__file__).resolve().parents[2] / "src"
+BACKEND_SRC = Path(__file__).resolve().parents[3] / "backend" / "src"
 
 
 def _worker_environment() -> dict[str, str]:
     env = os.environ.copy()
     existing_path = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = (
-        str(WORKER_SRC) if not existing_path else os.pathsep.join((str(WORKER_SRC), existing_path))
-    )
+    paths = [str(BACKEND_SRC), str(WORKER_SRC)]
+    if existing_path:
+        paths.append(existing_path)
+    env["PYTHONPATH"] = os.pathsep.join(paths)
     return env
 
 

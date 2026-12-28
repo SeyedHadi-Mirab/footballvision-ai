@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from importlib import import_module
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 
 from footballvision_cv.models import DetectionArtifact, FrameDetections, ObjectClass
+from footballvision_cv.team import TeamColorClassifier
 from footballvision_cv.tracker import Tracker
+
+
+class AnalysisCancelledError(RuntimeError):
+    """Raised when a worker observes a persisted cancellation request."""
 
 
 class Detector(Protocol):
@@ -25,6 +31,11 @@ def analyze_video(
     results_json_path: str | Path | None = None,
     results_jsonl_path: str | Path | None = None,
     retain_frames: bool = True,
+    raw_results_jsonl_path: str | Path | None = None,
+    progress_callback: Callable[[int, int], None] | None = None,
+    cancel_requested: Callable[[], bool] | None = None,
+    team_classifier: TeamColorClassifier | None = None,
+    team_assignments_json_path: str | Path | None = None,
 ) -> DetectionArtifact:
     """Analyze video sequentially, optionally streaming per-frame JSONL results.
 
@@ -76,6 +87,7 @@ def analyze_video(
         detections_processed = 0
         inference_time_ms = 0.0
         stream: TextIO | None = None
+        raw_stream: TextIO | None = None
         try:
             provenance = detector.provenance()
             if results_jsonl_path is not None:
@@ -96,8 +108,23 @@ def analyze_video(
                         "tracking": tracker.provenance(),
                     },
                 )
+            if raw_results_jsonl_path is not None:
+                raw_path = Path(raw_results_jsonl_path)
+                raw_path.parent.mkdir(parents=True, exist_ok=True)
+                raw_stream = raw_path.open("w", encoding="utf-8")
+                _write_jsonl(
+                    raw_stream,
+                    {
+                        "type": "header",
+                        "schema_version": "footballvision.raw-detections.jsonl.v1",
+                        "provenance": provenance,
+                        "video": {"fps": fps, "frame_width": width, "frame_height": height},
+                    },
+                )
             frame_index = 0
             while True:
+                if cancel_requested is not None and cancel_requested():
+                    raise AnalysisCancelledError("analysis cancellation requested")
                 succeeded, image = capture.read()
                 if not succeeded:
                     if frame_index == 0:
@@ -111,9 +138,15 @@ def analyze_video(
                 timestamp_ms = frame_index * 1000 / fps
                 try:
                     detected = detector.detect(image, frame_index, timestamp_ms)
+                    if cancel_requested is not None and cancel_requested():
+                        raise AnalysisCancelledError("analysis cancellation requested")
                     tracked = tracker.update(detected)
+                    if team_classifier is not None:
+                        team_classifier.observe(image, tracked.detections)
                     _annotate(cv2, image, tracked)
                     writer.write(image)
+                except AnalysisCancelledError:
+                    raise
                 except Exception as error:
                     raise RuntimeError(f"video processing failed at frame {frame_index}") from error
                 frames_processed += 1
@@ -123,6 +156,10 @@ def analyze_video(
                     frame_results.append(tracked)
                 if stream is not None:
                     _write_jsonl(stream, {"type": "frame", **tracked.as_dict()})
+                if raw_stream is not None:
+                    _write_jsonl(raw_stream, {"type": "frame", **detected.as_dict()})
+                if progress_callback is not None:
+                    progress_callback(frames_processed, expected_frame_count)
                 frame_index += 1
             if stream is not None:
                 _write_jsonl(
@@ -136,9 +173,48 @@ def analyze_video(
                         },
                     },
                 )
+            if raw_stream is not None:
+                _write_jsonl(
+                    raw_stream,
+                    {
+                        "type": "summary",
+                        "metrics": {"frame_count": frames_processed},
+                    },
+                )
+            if team_classifier is not None and team_assignments_json_path is not None:
+                try:
+                    assignments = team_classifier.calibrate()
+                    team_result: dict[str, Any] = {
+                        "status": "calibrated",
+                        "provenance": team_classifier.provenance(),
+                        "assignments": [
+                            {
+                                "track_id": assignment.track_id,
+                                "team_id": assignment.team_id,
+                                "confidence": assignment.confidence,
+                                "source": assignment.source,
+                            }
+                            for assignment in assignments.values()
+                        ],
+                    }
+                except ValueError as error:
+                    team_result = {
+                        "status": "unavailable",
+                        "reason": str(error),
+                        "provenance": team_classifier.provenance(),
+                        "assignments": [],
+                    }
+                team_path = Path(team_assignments_json_path)
+                team_path.parent.mkdir(parents=True, exist_ok=True)
+                team_path.write_text(
+                    json.dumps(team_result, indent=2, allow_nan=False) + "\n",
+                    encoding="utf-8",
+                )
         finally:
             if stream is not None:
                 stream.close()
+            if raw_stream is not None:
+                raw_stream.close()
             writer.release()
 
         artifact = DetectionArtifact(
