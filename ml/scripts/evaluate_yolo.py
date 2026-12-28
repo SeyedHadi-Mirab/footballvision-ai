@@ -3,25 +3,22 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import importlib
-import importlib.metadata
 import json
 import numbers
 import platform
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ml.scripts.prepare_dataset import validate_license_metadata, verify_prepared_dataset
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as file:
-        for chunk in iter(lambda: file.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+from ml.scripts.prepare_dataset import (
+    local_dataset_yaml_text,
+    validate_license_metadata,
+    verify_prepared_dataset,
+)
+from ml.scripts.provenance import dependency_versions
+from ml.scripts.provenance import sha256_file as _sha256_file
 
 
 def _load_model(weights: Path) -> Any:
@@ -39,13 +36,6 @@ def _number(value: object) -> float | None:
     if isinstance(value, numbers.Real) and not isinstance(value, bool):
         return float(value)
     return None
-
-
-def _distribution_version(name: str) -> str | None:
-    try:
-        return importlib.metadata.version(name)
-    except importlib.metadata.PackageNotFoundError:
-        return None
 
 
 def evaluate(args: argparse.Namespace) -> Path:
@@ -74,15 +64,20 @@ def evaluate(args: argparse.Namespace) -> Path:
         raise FileExistsError(f"Evaluation output already exists: {output}")
 
     model = _load_model(weights)
-    result = model.val(
-        data=str(dataset_yaml),
-        split="test",
-        imgsz=args.imgsz,
-        batch=args.batch,
-        device=args.device,
-        plots=False,
-        save_json=False,
-    )
+    versions = dependency_versions()
+    with tempfile.TemporaryDirectory(prefix="footballvision-eval-") as temp_dir:
+        local_yaml = Path(temp_dir) / "dataset.local.yaml"
+        local_yaml.write_text(local_dataset_yaml_text(dataset_root), encoding="utf-8")
+        local_yaml_hash = _sha256_file(local_yaml)
+        result = model.val(
+            data=str(local_yaml),
+            split="test",
+            imgsz=args.imgsz,
+            batch=args.batch,
+            device=args.device,
+            plots=False,
+            save_json=False,
+        )
     box = getattr(result, "box", None)
     if box is None:
         raise RuntimeError("Ultralytics evaluation returned no detection metrics.")
@@ -98,6 +93,7 @@ def evaluate(args: argparse.Namespace) -> Path:
         "dataset_version": dataset_manifest["dataset_version"],
         "dataset_manifest_sha256": _sha256_file(dataset_manifest_path),
         "split_manifest_sha256": _sha256_file(split_manifest_path),
+        "dataset_config_sha256": local_yaml_hash,
         "test_image_count": len(test_images),
         "weights_sha256": _sha256_file(weights),
         "weights_file": weights.name,
@@ -107,8 +103,10 @@ def evaluate(args: argparse.Namespace) -> Path:
         "pretrained_weights_license": args.pretrained_license,
         "pretrained_weights_license_url": args.pretrained_license_url,
         "ultralytics_license": "AGPL-3.0",
-        "ultralytics_version": importlib.metadata.version("ultralytics"),
-        "torch_version": _distribution_version("torch"),
+        "dependency_versions": versions,
+        "ultralytics_version": versions["ultralytics"],
+        "torch_version": versions["torch"],
+        "uv_lock_sha256": _sha256_file(Path(__file__).resolve().parents[2] / "uv.lock"),
         "python_version": platform.python_version(),
         "evaluation_config": {
             "imgsz": args.imgsz,

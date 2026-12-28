@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import importlib
-import importlib.metadata
 import json
 import numbers
 import platform
@@ -15,17 +13,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from ml.scripts.prepare_dataset import validate_license_metadata, verify_prepared_dataset
+from ml.scripts.prepare_dataset import (
+    local_dataset_yaml_text,
+    validate_license_metadata,
+    verify_prepared_dataset,
+)
+from ml.scripts.provenance import dependency_versions
+from ml.scripts.provenance import sha256_file as _sha256_file
 
 SUPPORTED_MODELS = ("yolo11n.pt", "yolo11s.pt", "yolov8n.pt", "yolov8s.pt")
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as file:
-        for chunk in iter(lambda: file.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _write_manifest(path: Path, manifest: dict[str, Any]) -> None:
@@ -51,6 +47,22 @@ def _load_model(model_name: str) -> Any:
             "version and confirm its AGPL-3.0 licensing is compatible with your use."
         ) from error
     return ultralytics.YOLO(model_name)
+
+
+def _initial_checkpoint_path(model: Any, model_selection: str) -> Path:
+    for candidate in (getattr(model, "ckpt_path", None), model_selection):
+        if not isinstance(candidate, (str, Path)) or not candidate:
+            continue
+        try:
+            path = Path(candidate).expanduser().resolve(strict=True)
+        except FileNotFoundError:
+            continue
+        if path.is_file():
+            return path
+    raise RuntimeError(
+        "Could not resolve the actual initial pretrained checkpoint path; "
+        "the training run was not started."
+    )
 
 
 def run_training(args: argparse.Namespace) -> Path:
@@ -85,8 +97,11 @@ def run_training(args: argparse.Namespace) -> Path:
     if run_directory.exists():
         raise FileExistsError(f"Training run output already exists: {run_directory}")
     run_directory.mkdir(parents=True)
+    local_yaml = run_directory / "dataset.local.yaml"
+    local_yaml.write_text(local_dataset_yaml_text(dataset_root), encoding="utf-8")
 
     started_at = datetime.now(UTC)
+    repo_root = Path(__file__).resolve().parents[2]
     manifest: dict[str, Any] = {
         "schema_version": 1,
         "run_id": run_directory.name,
@@ -94,7 +109,7 @@ def run_training(args: argparse.Namespace) -> Path:
         "started_at": started_at.isoformat(),
         "code_revision": subprocess.run(
             ["git", "rev-parse", "HEAD"],
-            cwd=Path(__file__).resolve().parents[2],
+            cwd=repo_root,
             check=True,
             capture_output=True,
             text=True,
@@ -106,6 +121,7 @@ def run_training(args: argparse.Namespace) -> Path:
         "dataset_source_url": dataset_manifest["source"]["url"],
         "dataset_manifest_sha256": _sha256_file(dataset_manifest_path),
         "split_manifest_sha256": _sha256_file(split_manifest_path),
+        "dataset_config_sha256": _sha256_file(local_yaml),
         "train_image_count": len(split_manifest["images"]["train"]),
         "validation_image_count": len(split_manifest["images"]["val"]),
         "test_image_count": len(split_manifest["images"]["test"]),
@@ -129,16 +145,25 @@ def run_training(args: argparse.Namespace) -> Path:
         },
         "python_version": platform.python_version(),
         "platform": platform.platform(),
+        "uv_lock_sha256": _sha256_file(repo_root / "uv.lock"),
     }
     manifest_path = run_directory / "run-manifest.json"
     _write_manifest(manifest_path, manifest)
     try:
         model = _load_model(args.model)
-        manifest["ultralytics_version"] = importlib.metadata.version("ultralytics")
-        try:
-            manifest["torch_version"] = importlib.metadata.version("torch")
-        except importlib.metadata.PackageNotFoundError:
-            manifest["torch_version"] = None
+        initial_weights = _initial_checkpoint_path(model, args.model)
+        versions = dependency_versions()
+        manifest.update(
+            {
+                "dependency_versions": versions,
+                "ultralytics_version": versions["ultralytics"],
+                "torch_version": versions["torch"],
+                "initial_pretrained_checkpoint": initial_weights.name,
+                "initial_pretrained_weights_sha256": _sha256_file(initial_weights),
+            }
+        )
+        _write_manifest(manifest_path, manifest)
+
         torch = None
         if args.device != "cpu":
             try:
@@ -149,7 +174,7 @@ def run_training(args: argparse.Namespace) -> Path:
                 torch.cuda.reset_peak_memory_stats()
 
         model.train(
-            data=str(dataset_yaml),
+            data=str(local_yaml),
             imgsz=args.imgsz,
             batch=args.batch,
             epochs=args.epochs,
@@ -161,6 +186,7 @@ def run_training(args: argparse.Namespace) -> Path:
             amp=args.amp,
             cache=False,
             optimizer="AdamW",
+            pretrained=True,
             project=str(run_directory.parent),
             name=run_directory.name,
             exist_ok=True,

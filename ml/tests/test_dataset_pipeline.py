@@ -1,18 +1,18 @@
 import json
+import shutil
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from ml.scripts.prepare_dataset import (
+    DETECTOR_CLASSES,
     DatasetValidationError,
+    local_dataset_yaml_text,
     prepare_dataset,
     split_groups,
     validate_coco,
     verify_prepared_dataset,
-)
-
-PNG_HEADER_1X1 = (
-    b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + (1).to_bytes(4, "big") + (1).to_bytes(4, "big")
 )
 
 
@@ -25,13 +25,13 @@ def _coco_fixture(tmp_path: Path, group_count: int = 6) -> tuple[Path, Path, dic
         name = f"frames/frame-{index}.png"
         image_path = source / name
         image_path.parent.mkdir(parents=True, exist_ok=True)
-        image_path.write_bytes(PNG_HEADER_1X1)
+        Image.new("RGB", (2, 2), (index, index * 17, 255 - index)).save(image_path)
         images.append(
             {
                 "id": index + 1,
                 "file_name": name,
-                "width": 1,
-                "height": 1,
+                "width": 2,
+                "height": 2,
                 "match_id": f"match-{index}",
             }
         )
@@ -39,8 +39,8 @@ def _coco_fixture(tmp_path: Path, group_count: int = 6) -> tuple[Path, Path, dic
             {
                 "id": index + 1,
                 "image_id": index + 1,
-                "category_id": 7,
-                "bbox": [0, 0, 1, 1],
+                "category_id": 0,
+                "bbox": [0, 0, 2, 2],
             }
         )
     coco = {
@@ -53,7 +53,12 @@ def _coco_fixture(tmp_path: Path, group_count: int = 6) -> tuple[Path, Path, dic
         },
         "images": images,
         "annotations": annotations,
-        "categories": [{"id": 7, "name": "ball"}],
+        "categories": [
+            {"id": 3, "name": "player"},
+            {"id": 2, "name": "goalkeeper"},
+            {"id": 1, "name": "referee"},
+            {"id": 0, "name": "ball"},
+        ],
     }
     annotation_file = tmp_path / "annotations.json"
     annotation_file.write_text(json.dumps(coco), encoding="utf-8")
@@ -68,6 +73,8 @@ def test_prepare_dataset_exports_yolo_and_records_grouped_splits(tmp_path: Path)
     manifest = json.loads((output / "dataset-manifest.json").read_text())
     split_manifest = json.loads((output / "splits.json").read_text())
     assert manifest["source"]["license"] == "CC-BY-4.0"
+    assert manifest["detector_class_schema"] == list(DETECTOR_CLASSES)
+    assert manifest["category_map"]["0"] == {"class_id": 3, "name": "ball"}
     assert manifest["image_count"] == 6
     assert split_manifest["seed"] == 11
     assert all(split_manifest["groups"][split] for split in ("train", "val", "test"))
@@ -76,7 +83,8 @@ def test_prepare_dataset_exports_yolo_and_records_grouped_splits(tmp_path: Path)
     for split, names in split_manifest["images"].items():
         for name in names:
             label = output / "labels" / split / Path(name).with_suffix(".txt")
-            assert label.read_text() == "0 0.50000000 0.50000000 1.00000000 1.00000000\n"
+            assert label.read_text() == "3 0.50000000 0.50000000 1.00000000 1.00000000\n"
+    assert 'path: "."' in (output / "dataset.yaml").read_text()
 
 
 def test_split_groups_is_reproducible_and_never_splits_a_match(tmp_path: Path) -> None:
@@ -88,6 +96,16 @@ def test_split_groups_is_reproducible_and_never_splits_a_match(tmp_path: Path) -
     assert first == second
     groups = [{image["match_id"] for image in images} for images in first.values()]
     assert not (groups[0] & groups[1] or groups[0] & groups[2] or groups[1] & groups[2])
+
+
+def test_identical_image_contents_are_kept_in_the_same_split(tmp_path: Path) -> None:
+    source, annotations, _ = _coco_fixture(tmp_path)
+    (source / "frames/frame-1.png").write_bytes((source / "frames/frame-0.png").read_bytes())
+    output = prepare_dataset(source, annotations, tmp_path / "prepared", seed=29)
+    splits = json.loads((output / "splits.json").read_text())["images"]
+    split_by_name = {name: split for split, names in splits.items() for name in names}
+
+    assert split_by_name["frames/frame-0.png"] == split_by_name["frames/frame-1.png"]
 
 
 def test_prepare_dataset_refuses_to_overwrite_a_version(tmp_path: Path) -> None:
@@ -102,7 +120,7 @@ def test_prepare_dataset_refuses_to_overwrite_a_version(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (lambda coco: coco["annotations"][0].update(bbox=[0, 0, 2, 1]), "outside image bounds"),
+        (lambda coco: coco["annotations"][0].update(bbox=[0, 0, 3, 1]), "outside image bounds"),
         (lambda coco: coco["images"][0].pop("match_id"), "match_id"),
         (lambda coco: coco["info"].pop("license_url"), "license_url"),
     ],
@@ -141,6 +159,14 @@ def test_validate_coco_rejects_image_extension_that_disagrees_with_file_format(
         validate_coco(source, annotation_file)
 
 
+def test_validate_coco_rejects_non_decodable_image(tmp_path: Path) -> None:
+    source, annotation_file, _ = _coco_fixture(tmp_path)
+    (source / "frames/frame-0.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    with pytest.raises(DatasetValidationError, match="not safely decodable"):
+        validate_coco(source, annotation_file)
+
+
 def test_split_groups_requires_three_distinct_source_groups(tmp_path: Path) -> None:
     source, annotations, _ = _coco_fixture(tmp_path, group_count=2)
     dataset = validate_coco(source, annotations)
@@ -172,3 +198,39 @@ def test_verify_prepared_dataset_rejects_modified_exported_label(tmp_path: Path)
 
     with pytest.raises(DatasetValidationError, match="labels checksum does not match"):
         verify_prepared_dataset(output)
+
+
+@pytest.mark.parametrize(
+    ("kind", "relative_path", "contents"),
+    [
+        ("images", "train/unlisted.png", b"unexpected image"),
+        ("labels", "train/unlisted.txt", b"0 0.5 0.5 1 1\n"),
+    ],
+)
+def test_verify_prepared_dataset_rejects_unexpected_files(
+    tmp_path: Path, kind: str, relative_path: str, contents: bytes
+) -> None:
+    source, annotations, _ = _coco_fixture(tmp_path)
+    output = prepare_dataset(source, annotations, tmp_path / "prepared")
+    extra = output / kind / relative_path
+    extra.parent.mkdir(parents=True, exist_ok=True)
+    extra.write_bytes(contents)
+
+    with pytest.raises(DatasetValidationError, match=f"prepared {kind}"):
+        verify_prepared_dataset(output)
+
+
+def test_prepared_dataset_config_is_portable_and_regenerates_local_root(tmp_path: Path) -> None:
+    source, annotations, _ = _coco_fixture(tmp_path)
+    output = prepare_dataset(source, annotations, tmp_path / "prepared")
+    moved = tmp_path / "another-computer" / "dataset"
+    moved.parent.mkdir()
+    shutil.copytree(output, moved)
+    shutil.rmtree(output)
+
+    manifest, _ = verify_prepared_dataset(moved)
+    local_config = local_dataset_yaml_text(moved)
+
+    assert manifest["dataset_yaml_sha256"]
+    assert 'path: "' + str(moved.resolve()) + '"' in local_config
+    assert 'path: "' + str(output.resolve()) + '"' not in local_config
