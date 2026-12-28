@@ -15,6 +15,7 @@ plan. Application code will be added incrementally in the roadmap below.
 - [Repository structure](docs/repository-structure.md)
 - [Development roadmap](docs/roadmap.md)
 - [Agent workflow](docs/agent-workflow.md)
+- [Agent module ownership](docs/agent-ownership.md)
 - [Architecture decision records](docs/decisions/)
 
 ## Planning principles
